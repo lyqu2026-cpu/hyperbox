@@ -35,7 +35,7 @@ pub struct Queued {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
-    /// On by default (owner, 2026-12-08).
+    /// Off by default in this fork (upstream turns it on); Settings can turn it on.
     pub enabled: bool,
     /// A random UUID v4, linked to no account; none while the switch is off.
     pub id: Option<String>,
@@ -56,7 +56,7 @@ pub struct State {
 impl Default for State {
     fn default() -> State {
         State {
-            enabled: true,
+            enabled: false,
             id: None,
             id_made: 0,
             minute: 0,
@@ -74,7 +74,7 @@ impl State {
         dir.join("analytics.json")
     }
 
-    /// The stored state; a missing or unreadable file starts again (with the switch on).
+    /// The stored state; a missing or unreadable file starts again (with the switch off).
     pub fn load(dir: &Path) -> State {
         match fs::read(State::file(dir)) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {

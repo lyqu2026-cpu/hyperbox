@@ -1,6 +1,6 @@
-//! Hyperbox usage analytics (docs/adr/0026). On by default; the switch in Settings › General turns
-//! it off, and the app then sends one last `app.settings.usage_data.disabled` and nothing more
-//! until it is on again.
+//! Hyperbox usage analytics (docs/adr/0026). Off by default in this fork; the switch in
+//! Settings › General turns it on or off, and turning it off sends one last
+//! `app.settings.usage_data.disabled` and nothing more until it is on again.
 //!
 //! The app records typed [`Event`]s and [`Count`]s from any thread; a thread of its own keeps them
 //! in a file in the profile's folder, adds each minute's counts up, and sends a gzipped batch to

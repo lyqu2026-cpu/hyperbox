@@ -15,7 +15,9 @@ use velopack::sources::{AutoSource, GithubSource, UpdateSource};
 use velopack::{UpdateCheck, UpdateInfo, UpdateManager, VelopackApp};
 
 /// The public repo whose GitHub releases hold the packages and the `releases.linux.json` feed.
-const FEED: &str = "https://github.com/daedlock/hyperbox";
+/// Fork change: the fork's own releases, never upstream's (an upstream update would drop the
+/// portable-data behavior).
+const FEED: &str = "https://github.com/lyqu2026-cpu/hyperbox";
 /// Another feed (a folder or a URL), to test an update before a release.
 const FEED_OVERRIDE: &str = "HYPERBOX_UPDATE_FEED";
 
@@ -60,7 +62,7 @@ pub fn metered() -> bool {
 pub fn startup() {
     let manager = match std::env::var(FEED_OVERRIDE) {
         Ok(feed) if !feed.is_empty() => new_manager(AutoSource::new(&feed)),
-        _ => new_manager(GithubSource::new(FEED, None, false)),
+        _ => new_manager(GithubSource::new(FEED, None, true)),
     };
     let Some(manager) = manager else {
         return;

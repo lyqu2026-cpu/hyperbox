@@ -73,6 +73,9 @@ impl Transport for Fake {
 fn dir() -> PathBuf {
     let d = std::env::temp_dir().join(format!("hb-analytics-{}", new_id()));
     std::fs::create_dir_all(&d).unwrap();
+    // Fork change: analytics are off by default; these service tests exercise an opted-in
+    // profile, so seed the stored switch on. The default itself is covered below.
+    std::fs::write(State::file(&d), br#"{"enabled":true}"#).unwrap();
     d
 }
 
@@ -694,12 +697,13 @@ async fn each_event_carries_its_runs_id_and_the_next_start_has_a_new_one() {
 }
 
 #[test]
-fn a_cut_or_broken_state_file_starts_again_with_the_switch_on() {
+fn a_cut_or_broken_state_file_starts_again_with_the_switch_off() {
+    // Fork change: analytics are off by default, so a fresh or broken state stays off.
     let dir = dir();
     std::fs::write(State::file(&dir), b"{\"enabled\":fal").unwrap();
-    assert!(State::load(&dir).enabled);
+    assert!(!State::load(&dir).enabled);
     std::fs::write(State::file(&dir), b"{}").unwrap();
-    assert!(State::load(&dir).enabled);
+    assert!(!State::load(&dir).enabled);
 }
 
 #[test]
