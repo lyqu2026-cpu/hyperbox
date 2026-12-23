@@ -16,11 +16,14 @@
 //! A run without a workspace is isolated: no file, command, web or MCP tools, no hooks or
 //! plugins, no saved session, and an empty working folder of Hyperbox's.
 
+mod acp;
 mod backend;
 mod claude;
 mod codex;
+mod command;
 mod env;
 mod error;
+mod opencode;
 mod run;
 mod status;
 pub mod steps;
@@ -29,10 +32,11 @@ mod task;
 use std::pin::Pin;
 
 pub use backend::{AiBackend, ModelChoice};
+pub use command::{Command, Missing, Program};
 pub use env::Env;
 pub use error::{AiError, FailKind};
 pub use run::{Event, RetryReason, Run, StopHandle};
-pub use status::{BackendStatus, Install, SignIn};
+pub use status::{BackendStatus, Install, ModelOption, SignIn};
 pub use task::{Answer, Limits, Task};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -46,6 +50,19 @@ pub trait Driver: Send + Sync {
     /// starts the backend twice); call it off the GUI thread and keep the answer for a while.
     fn status(&self) -> BoxFuture<'_, BackendStatus>;
 
+    /// Whether this backend loads its model list dynamically rather than from
+    /// [`AiBackend::models`] alone.
+    fn has_dynamic_models(&self) -> bool {
+        false
+    }
+
+    /// Dynamic model choices for this backend, or empty when [`AiBackend::models`] is complete.
+    /// Callers should invoke this only when the model picker needs the list for a selected
+    /// backend and cache the answer, since some agents create a session to report their models.
+    fn models(&self) -> BoxFuture<'_, Vec<ModelOption>> {
+        Box::pin(async { Vec::new() })
+    }
+
     /// Starts the task. Must be called inside a Tokio runtime. A backend that is not installed
     /// gives a run that finishes at once with [`AiError::NotInstalled`].
     fn run(&self, task: Task) -> Run;
@@ -56,5 +73,6 @@ pub fn driver(backend: AiBackend, env: Env) -> Box<dyn Driver> {
     match backend {
         AiBackend::ClaudeCode => Box::new(claude::Claude { env }),
         AiBackend::Codex => Box::new(codex::Codex { env }),
+        AiBackend::OpenCode => Box::new(opencode::OpenCode { env }),
     }
 }

@@ -1,0 +1,130 @@
+# The checks every change passes before it reaches main (docs/ci.md). Every job runs
+# tools/ci.py: the same checks as `hb.py gate` on a developer's machine, on the crates the change
+# touched and the crates that use them.
+#
+#   pull_request  From a branch of this repo: the gate on our runner, on the pull request merged
+#                 onto main (clippy, tests, the QML tests that use what changed), in a container
+#                 with a warm cache. A change that needs no Qt (docs, packaging) runs on GitHub's
+#                 own runner, so it does not wait for ours. From a fork: always GitHub's runner,
+#                 formatting and the plain Rust crates (no Qt); fork code never runs on our machines.
+#   each night    The whole gate on main, every QML test too: it shows a break between two pull
+#                 requests that passed alone. A push to main runs nothing: its pull request ran
+#                 the gate on the same merge.
+#
+# `ci-ok` is the one required check: a pull request merges only when it passes.
+name: CI
+# Fork: automatic triggers disabled by the fork owner; manual dispatch only.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  CARGO_TERM_COLOR: always
+  # The same version as packaging/ci/Dockerfile.
+  RUST_VERSION: "1.95.0"
+jobs:
+  # What a pull request needs: `qt` sends it to our runner, the only one with Qt.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      qt: ${{ steps.plan.outputs.qt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        run: python3 tools/ci.py --plan --base ${{ github.event.pull_request.base.sha || 'HEAD~1' }}
+
+  # Pull requests from forks: GitHub's runner, never ours. Fork code must not run where Plane and
+  # the release keys live. And our own pull requests that need no Qt.
+  quick:
+    needs: plan
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name != github.repository || needs.plan.outputs.qt == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: "true"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup toolchain install $RUST_VERSION --profile minimal -c clippy -c rustfmt && rustup default $RUST_VERSION
+      - uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: "v0.21.0"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Plan
+        if: github.event_name == 'pull_request'
+        run: python3 tools/ci.py --plan --base origin/${{ github.base_ref }} --no-qt
+      - name: Checks
+        if: github.event_name == 'pull_request'
+        run: python3 tools/ci.py --base origin/${{ github.base_ref }} --no-qt --step fmt --step clippy --step test
+      # Fork: manual dispatch verifies the merge on GitHub's runner (no Qt, no self-hosted gate).
+      - name: Checks (fork dispatch, full, no Qt)
+        if: github.event_name == 'workflow_dispatch'
+        run: python3 tools/ci.py --full --no-qt --step fmt --step clippy --step test
+
+  # Pull requests from our own branches that need Qt, and main: the gate on our runner.
+  gate:
+    needs: plan
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository && needs.plan.outputs.qt == 'true'
+    runs-on: [self-hosted, Linux, X64, hyperbox-ci]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Image
+        run: |
+          hash=$(sha256sum packaging/ci/Dockerfile | cut -c1-12)
+          image="hyperbox-ci:$hash"
+          podman image exists "$image" || podman build -q -t "$image" packaging/ci
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          # target/ per image: a build script's choices (qt-build-utils picks the linker it
+          # finds) stay in target/ and do not run again when only the image changed. sccache
+          # keeps the compiled code, so a new target/ builds in minutes.
+          echo "TARGET=/cache/target-$hash" >> "$GITHUB_ENV"
+      - name: Gate
+        env:
+          # A pull request checks what it changes (its checkout is the merge onto main); the
+          # nightly run checks everything.
+          BASE: ${{ github.event.pull_request.base.sha }}
+          FULL: ${{ github.event_name != 'pull_request' && '--full' || '' }}
+        run: |
+          # Rootless Podman: the container runs as the runner's user, inside the runner service,
+          # whose limits (15 GB, 10 CPUs) keep it from the memory of the other services there.
+          # 6 jobs: each C++ compile of Qt's headers takes over 1 GB.
+          # The volume keeps the cargo registry, sccache and target/ warm between runs.
+          podman run --rm --init -v "$PWD:/src" -v hyperbox-ci-cache:/cache \
+            -e CARGO_TERM_COLOR -e HYPERBOX_QML_JOBS=6 -e CARGO_BUILD_JOBS=6 -e CARGO_TARGET_DIR="$TARGET" \
+            "$IMAGE" bash -c "git config --global --add safe.directory /src \
+              && find /cache -maxdepth 1 -name 'target*' ! -path '$TARGET' -exec rm -rf {} + \
+              && python3 tools/ci.py ${BASE:+--base $BASE} $FULL"
+
+  ci-ok:
+    if: always()
+    needs: [plan, quick, gate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: All checks passed
+        # Exactly one of the two ran and passed. Two skipped jobs (the plan failed) are no pass.
+        run: |
+          case "${{ needs.quick.result }} ${{ needs.gate.result }}" in
+            "success skipped" | "skipped success") ;;
+            *) echo "a check did not pass: plan ${{ needs.plan.result }}, quick ${{ needs.quick.result }}, gate ${{ needs.gate.result }}"; exit 1 ;;
+          esac

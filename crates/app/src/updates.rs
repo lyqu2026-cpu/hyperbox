@@ -94,6 +94,9 @@ use crate::platform;
 const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 /// The first automatic check waits for the app to settle.
 const FIRST_CHECK: Duration = Duration::from_secs(10);
+/// The loop looks at the wall clock at least this often. A wait on `Instant` does not count
+/// time asleep (macOS, Linux), so a long wait would move the check out by every sleep.
+const LOOK: Duration = Duration::from_secs(10 * 60);
 /// A check the person asked for shows its spinner at least this long, so the answer does not flash.
 const MIN_BUSY: Duration = Duration::from_millis(600);
 /// The latest release of the public repo, for package installs.
@@ -185,6 +188,13 @@ struct Report {
     next_check: Option<f64>,
     last_check_failed: Option<bool>,
     installs_on_quit: Option<bool>,
+}
+
+/// How long the update loop waits before it looks again: until `due`, at most `LOOK`. A clock
+/// set back would put `due` more than one interval away; it comes back to one interval.
+fn next_wait(now: f64, due: &mut f64) -> Duration {
+    *due = due.min(now + INTERVAL.as_millis() as f64);
+    Duration::from_millis((*due - now).max(0.0) as u64).min(LOOK)
 }
 
 fn now_ms() -> f64 {
@@ -374,14 +384,11 @@ impl Worker {
 
     fn run(mut self, rx: Receiver<Command>) {
         self.start();
-        let mut next = Instant::now() + FIRST_CHECK;
+        // The next check on the wall clock, in ms since the epoch.
+        let mut due = now_ms() + FIRST_CHECK.as_millis() as f64;
         loop {
-            let wait = next.saturating_duration_since(Instant::now());
-            let planned = if self.check_automatically {
-                now_ms() + wait.as_millis() as f64
-            } else {
-                0.0
-            };
+            let wait = next_wait(now_ms(), &mut due);
+            let planned = if self.check_automatically { due } else { 0.0 };
             self.report(Report {
                 next_check: Some(planned),
                 ..Report::default()
@@ -392,17 +399,18 @@ impl Worker {
                     self.asked_install = true;
                     self.download();
                 }
-                Ok(Command::Settings { check, install }) => {
-                    self.settings(check, install, &mut next)
-                }
+                Ok(Command::Settings { check, install }) => self.settings(check, install, &mut due),
                 Ok(Command::RefreshInstalled) => self.refresh_installed(),
                 Ok(Command::Downloaded { ok }) => self.downloaded(ok),
                 Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if now_ms() < due {
+                        continue;
+                    }
                     if self.check_automatically {
                         self.check(false);
                     }
                     self.refresh_installed();
-                    next = Instant::now() + INTERVAL;
+                    due = now_ms() + INTERVAL.as_millis() as f64;
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
             }
@@ -424,13 +432,13 @@ impl Worker {
         self.refresh_installed();
     }
 
-    fn settings(&mut self, check: bool, install: bool, next: &mut Instant) {
+    fn settings(&mut self, check: bool, install: bool, due: &mut f64) {
         let check_turned_on = check && !self.check_automatically;
         let install_changed = install != self.install_automatically;
         self.check_automatically = check;
         self.install_automatically = install;
         if check_turned_on {
-            *next = Instant::now();
+            *due = now_ms();
         }
         if !install_changed || !matches!(kind(), Kind::SelfUpdating) {
             return;
@@ -727,6 +735,22 @@ fn latest_from_json(body: &str, current: &str) -> Result<Option<Found>, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wait_follows_the_wall_clock() {
+        let hour = 3_600_000.0;
+        let start = 1_000_000_000.0;
+        let mut due = start + 6.0 * hour;
+        // Awake: the loop looks again after at most `LOOK`, and waits the rest exactly.
+        assert_eq!(next_wait(start, &mut due), LOOK);
+        assert_eq!(next_wait(due - 1000.0, &mut due), Duration::from_secs(1));
+        // After a sleep past the due time the check is due at once.
+        assert_eq!(next_wait(start + 20.0 * hour, &mut due), Duration::ZERO);
+        // A clock set back a day keeps the check within one interval.
+        let mut due = start + 6.0 * hour;
+        assert_eq!(next_wait(start - 24.0 * hour, &mut due), LOOK);
+        assert_eq!(due, start - 18.0 * hour);
+    }
 
     #[test]
     fn a_newer_release_is_found() {

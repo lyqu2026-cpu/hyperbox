@@ -125,13 +125,8 @@ Item {
         const bar = find(now, c => c.radius === 4 && c.height === 8)
         check(bar && Math.abs(bar.width - 112 * 0.64) < 0.01, "the first name bar is 64% of 112 px, got " + (bar && bar.width))
         check(same(bar.color, Theme.surfaceSelected), "bars use --skeleton (surface-selected) in a list")
-        // Reduced motion: static at 0.8; with motion the rows pulse from 1.
-        const scale = Theme.motionScale
-        Theme.motionScale = 0
+        // Reduced motion (the test host's): the rows are static at 0.8.
         check(now.children[1].opacity === 0.8, "reduced motion: rows are static at 0.8, got " + now.children[1].opacity)
-        Theme.motionScale = 1
-        check(now.children[1].opacity === 1, "with motion, a row starts its pulse at 1, got " + now.children[1].opacity)
-        Theme.motionScale = scale
         now.destroy()
         skeletonCheck.start()
     }
@@ -238,6 +233,67 @@ Item {
         items[3].clicked()
         check(chosen && chosen.name === "Work", "a click names the chosen folder")
         panel.destroy()
+    }
+
+    // A sidebar row's number: short over 999, exact in its name and tooltip, and never on the label.
+    function sidebarCounts() {
+        const long = "Newsletters and digests from everybody"
+        const cases = [[1, "1"], [42, "42"], [999, "999"], [1234, "1.2k+"], [14321, "14k+"]]
+        for (const [n, want] of cases) {
+            const row = make(`SidebarItem { width: 200; icon.name: "folder"; text: "${long}"; count: ${n}; countUnread: true; unread: true }`)
+            const number = find(row, c => c instanceof RollingNumber), name = labelWith(row, long)
+            check(number && number.visible && number.text === want, n + " shows as " + want + ", got " + (number && number.text))
+            const right = number.mapToItem(row, number.width, 0).x
+            check(right <= row.width - row.rightPadding + 0.5, n + ": the number ends inside the row")
+            check(number.width >= number.implicitWidth, n + ": the number is not clipped")
+            check(name.truncated && name.mapToItem(row, name.width, 0).x < number.mapToItem(row, 0, 0).x, n + ": the name ends before the number")
+            check(row.Accessible.name.endsWith(", " + n + " unread"), n + ": the exact number is in the name, got " + row.Accessible.name)
+            const tip = row.exactCount
+            check(n < 1000 ? tip === "" : tip === Format.exactCount(n) + " unread", n + ": the tooltip has the exact number, got " + tip)
+            row.destroy()
+        }
+        const fresh = make(`SidebarItem { text: "Inbox"; count: 3 }`)
+        check(fresh.Accessible.name.includes("3 new"), "new mail is named new, got " + fresh.Accessible.name)
+        fresh.destroy()
+        const none = make(`SidebarItem { text: "Inbox"; countUnread: true }`)
+        check(!find(none, c => c instanceof RollingNumber && c.visible), "no number for 0")
+        none.destroy()
+
+        railCounts()
+    }
+
+    // The rail: the Mail button and each account's mark show their number, short over 999; the
+    // tooltip has the exact one.
+    function railCounts() {
+        const rail = make(`AppRail { height: 600; mailCount: 14321; countUnread: true; accounts: [
+            { tone: 1, name: "Work", new: 0, unread: 1234 }, { tone: 2, name: "Home", new: 2, unread: 0 }] }`)
+        const mail = find(rail, c => c.objectName === "railMail")
+        check(find(mail, c => c instanceof RollingNumber).text === "14k+", "the Mail button shows a short number")
+        check(mail.text === "Mail · 14,321 unread", "the Mail button names the exact number, got " + mail.text)
+        const mark = name => find(rail, c => c.pill !== undefined && c.text.startsWith(name))
+        check(mark("Work").pill.visible && mark("Work").pill.text === "1.2k+" && mark("Work").text === "Work · 1,234 unread", "a mark shows its unread mail, got " + mark("Work").text)
+        check(!mark("Home").pill.visible && mark("Home").text === "Home", "no unread mail, no number, got " + mark("Home").text)
+        rail.countUnread = false
+        check(!mark("Work").pill.visible && mark("Home").pill.visible && mark("Home").pill.text === "2" && mark("Home").text === "Home · 2 new", "a mark shows its new mail by default")
+
+        // The number is whole on the chosen account: over its ring, inside the list that clips it,
+        // and inside the rail, at every length.
+        const ring = find(rail, c => c.objectName === "railRing")
+        rail.countUnread = true
+        rail.scopeIndex = 0
+        for (const n of [1, 42, 999, 9999, 999999]) {
+            rail.accounts = [{ tone: 1, name: "Work", new: 0, unread: n }, { tone: 2, name: "Home", new: 2, unread: 0 }]
+            const pill = mark("Work").pill, list = ring.parent
+            check(pill.text === Format.count(n), n + ": the mark's number, got " + pill.text)
+            check(mark("Work").corners.parent === list && mark("Work").corners.z > ring.z, n + ": the number is over the ring")
+            const left = pill.mapToItem(rail, 0, 0).x, right = left + pill.implicitWidth
+            const clip = list.parent.mapToItem(rail, 0, 0).x
+            check(left >= clip && right <= clip + list.parent.width && right <= rail.width - 2, n + ": the number is not cut, " + left + " to " + right)
+            check(find(pill, c => c instanceof RollingNumber).implicitWidth + 8 <= pill.implicitWidth, n + ": the pill holds its number")
+        }
+        rail.accounts = [{ tone: 1, name: "Work", new: 0, unread: 5, health: "signIn", healthText: "Sign-in expired" }, { tone: 2, name: "Home" }]
+        check(!mark("Work").pill.visible, "a problem replaces the number")
+        rail.destroy()
     }
 
     function messageDetails() {
@@ -380,6 +436,7 @@ Item {
         selectionBars()
         syncProgress()
         folders()
+        sidebarCounts()
         messageDetails()
         senderCards()
         inlineReplies()

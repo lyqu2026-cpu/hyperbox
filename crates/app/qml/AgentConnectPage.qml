@@ -15,7 +15,16 @@ SettingsPage {
     // The command is being made: the button waits.
     property bool making: false
 
-    readonly property string name: kind === "claude" ? qsTr("Claude Code") : kind === "codex" ? qsTr("Codex") : nameField.text.trim()
+    readonly property var kinds: [
+        { value: "claude", label: qsTr("Claude Code") },
+        { value: "codex", label: qsTr("Codex") },
+        { value: "opencode", label: qsTr("OpenCode") },
+        { value: "other", label: qsTr("Other") },
+    ]
+    readonly property string name: {
+        for (const k of kinds) if (k.value === kind && k.value !== "other") return k.label
+        return nameField.text.trim()
+    }
     readonly property alias nameField: nameField
     readonly property alias table: table
 
@@ -50,8 +59,7 @@ SettingsPage {
                     objectName: "agentKind"
                     Layout.minimumWidth: 300
                     label: qsTr("Agent")
-                    options: [{ value: "claude", label: qsTr("Claude Code") }, { value: "codex", label: qsTr("Codex") },
-                              { value: "other", label: qsTr("Other") }]
+                    options: root.kinds
                     value: root.kind
                     onActivated: v => {
                         root.kind = v

@@ -170,7 +170,9 @@ fn mail_notice(
     rows.sort_unstable_by_key(|r| (r.automated, std::cmp::Reverse((received(r), r.id))));
     let first = rows.first()?;
     let count = rows.len();
-    let overdue = rows.iter().any(|r| received(r) < now.saturating_sub(3600));
+    // A catch-up only when every message came in over an hour ago: the alert keeps the mail it
+    // named until it is read, so a new message joins old ones and still names its sender.
+    let overdue = rows.iter().all(|r| received(r) < now.saturating_sub(3600));
     let (mut title, body, thread) = if overdue {
         let title = match (count, people) {
             (1, true) => "1 new message from a person".into(),
@@ -1165,6 +1167,14 @@ mod tests {
         let old = mail_notice(&mut rows, &arrivals, None, true, 14000).unwrap();
         assert_eq!(old.title, "5 new messages from people");
         assert_eq!(old.body, "While you were offline.");
+        // A new message beside ones the alert already named an hour ago.
+        let mut arrivals = arrivals;
+        arrivals.insert(MessageId(6), Some(13990));
+        rows.push(example(6));
+        let joined = mail_notice(&mut rows, &arrivals, None, true, 14000).unwrap();
+        assert_eq!(joined.title, "person6@example.com");
+        assert_eq!(joined.body, "No subject\n(5 other new messages)");
+        assert_eq!(joined.thread, Some(16));
         assert!(mail_notice(&mut [], &arrivals, None, true, 0).is_none());
     }
 

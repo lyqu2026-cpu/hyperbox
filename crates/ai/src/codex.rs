@@ -162,11 +162,12 @@ pub(crate) fn args(task: &Task, schema_file: &std::ffi::OsStr) -> Vec<OsString> 
 
 async fn status(env: &Env) -> BackendStatus {
     let backend = AiBackend::Codex;
-    let Some(program) = env.find(backend) else {
-        return BackendStatus::not_installed(backend);
+    let program = match env.program(backend) {
+        Ok(program) => program,
+        Err(missing) => return BackendStatus::not_installed(backend, missing),
     };
     let Ok(cwd) = env.work_dir(backend) else {
-        return BackendStatus::installed(backend, program, None, SignIn::Unknown);
+        return BackendStatus::installed(backend, program.path, None, SignIn::Unknown);
     };
     let vars = env.vars_for(&program);
     let limit = Duration::from_secs(15);
@@ -181,7 +182,7 @@ async fn status(env: &Env) -> BackendStatus {
         Some((Some(1), _)) => SignIn::No,
         _ => SignIn::Unknown,
     };
-    BackendStatus::installed(backend, program, version, signed_in)
+    BackendStatus::installed(backend, program.path, version, signed_in)
 }
 
 /// Reads Codex's events: `thread.started`, `turn.started`, `item.*`, `turn.completed`,
@@ -204,7 +205,7 @@ impl Dialect for CodexDialect {
                 let text = |k: &str| {
                     item.and_then(|i| i.get(k))
                         .and_then(Value::as_str)
-                        .map(crate::claude::shorten)
+                        .map(crate::run::shorten)
                         .unwrap_or_default()
                 };
                 match kind {
@@ -243,7 +244,7 @@ impl Dialect for CodexDialect {
                             .unwrap_or_default();
                         events.push(Event::ToolDone {
                             ok,
-                            output: crate::claude::shorten(output),
+                            output: crate::run::shorten(output),
                         });
                     }
                     _ => events.push(Event::Activity),

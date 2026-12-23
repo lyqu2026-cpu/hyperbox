@@ -93,6 +93,16 @@ Item {
             { what: "Esc goes back to the summary", until: () => shell.summaryPane.visible,
               then: () => {
                   check(shell.threads.checkedCount === 3, "the first Esc keeps the checks")
+                  // Main sets this when Settings or the calendar covers the mail.
+                  shell.workspaceActive = false
+              } },
+            { what: "the bar hides with the mail view", until: () => !bar.visible,
+              then: () => {
+                  check(shell.threads.checkedCount === 3, "the checks stay while the mail is away")
+                  shell.workspaceActive = true
+              } },
+            { what: "the bar comes back with the mail", until: () => bar.opened,
+              then: () => {
                   archived = JSON.parse(shell.threads.selectionJson).ids
                   nextThread = shell.threads.threadId(start + 6)
                   const archive = barButton("Archive")

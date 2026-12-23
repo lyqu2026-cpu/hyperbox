@@ -11,6 +11,7 @@ use crate::env::Env;
 use crate::error::{AiError, FailKind, classify_text};
 use crate::run::{
     Dialect, End, Event, Finish, Launch, RetryReason, Run, drive, prepare, progress, run_short,
+    shorten,
 };
 use crate::status::{BackendStatus, SignIn, parse_version};
 use crate::task::{Answer, Task, check_answer};
@@ -91,16 +92,6 @@ fn tool_detail(input: Option<&Value>) -> String {
         .unwrap_or_default()
 }
 
-/// One line of at most 300 characters.
-pub(crate) fn shorten(text: &str) -> String {
-    let line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.chars().count() > 300 {
-        line.chars().take(299).chain(['…']).collect()
-    } else {
-        line
-    }
-}
-
 /// The command line. Every flag that keeps the run away from the person's files, commands,
 /// MCP servers, hooks, plugins and sessions is here; the prompt is not (it goes on stdin).
 pub(crate) fn args(task: &Task, schema: &str, strict_mcp: bool) -> Vec<OsString> {
@@ -150,11 +141,12 @@ pub(crate) fn args(task: &Task, schema: &str, strict_mcp: bool) -> Vec<OsString>
 
 async fn status(env: &Env) -> BackendStatus {
     let backend = AiBackend::ClaudeCode;
-    let Some(program) = env.find(backend) else {
-        return BackendStatus::not_installed(backend);
+    let program = match env.program(backend) {
+        Ok(program) => program,
+        Err(missing) => return BackendStatus::not_installed(backend, missing),
     };
     let Ok(cwd) = env.work_dir(backend) else {
-        return BackendStatus::installed(backend, program, None, SignIn::Unknown);
+        return BackendStatus::installed(backend, program.path, None, SignIn::Unknown);
     };
     let vars = env.vars_for(&program);
     let limit = Duration::from_secs(15);
@@ -182,7 +174,7 @@ async fn status(env: &Env) -> BackendStatus {
         },
         None => SignIn::Unknown,
     };
-    BackendStatus::installed(backend, program, version, signed_in)
+    BackendStatus::installed(backend, program.path, version, signed_in)
 }
 
 /// Reads Claude Code's stream: `system` (`init`, `api_retry`), `stream_event` (the partial

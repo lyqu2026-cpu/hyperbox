@@ -12,7 +12,7 @@ on:
         description: Fork version (upstream version plus -fork.N)
         type: string
         required: true
-        default: 0.1.72-fork.1
+        default: 0.1.77-fork.1
       dry_run:
         description: Build only; no tag or release
         type: boolean

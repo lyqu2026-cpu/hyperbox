@@ -102,6 +102,7 @@ pub(crate) fn classify_text(text: &str) -> Option<AiError> {
     let text = text.to_ascii_lowercase();
     const SIGN_IN: &[&str] = &[
         "not logged in",
+        "authentication required",
         "please run /login",
         "invalid api key",
         "authentication_failed",
@@ -131,6 +132,8 @@ pub(crate) fn classify_text(text: &str) -> Option<AiError> {
     const OUTDATED: &[&str] = &[
         "unknown option",
         "unexpected argument",
+        "unknown arguments",
+        "flag provided but not defined",
         "is invalid. allowed choices",
     ];
     if SIGN_IN.iter().any(|p| text.contains(p)) {
@@ -179,6 +182,14 @@ mod tests {
         assert_eq!(
             classify_text("error: unexpected argument '--ignore-user-config' found"),
             Some(AiError::Failed(FailKind::Outdated))
+        );
+        assert_eq!(
+            classify_text("flag provided but not defined: -settings"),
+            Some(AiError::Failed(FailKind::Outdated))
+        );
+        assert_eq!(
+            classify_text("Authentication required"),
+            Some(AiError::NotSignedIn)
         );
         assert_eq!(classify_text("something else broke"), None);
     }
