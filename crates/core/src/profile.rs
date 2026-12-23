@@ -57,12 +57,11 @@ fn portable_data_in(exe_dir: &Path, marker: impl Fn(&Path) -> bool) -> Option<Pa
     if marker(&exe_dir.join(".portable")) {
         return Some(exe_dir.join("data"));
     }
-    if exe_dir.file_name().is_some_and(|name| name == "current") {
-        if let Some(root) = exe_dir.parent() {
-            if marker(&root.join(".portable")) {
-                return Some(root.join("data"));
-            }
-        }
+    if exe_dir.file_name().is_some_and(|name| name == "current")
+        && let Some(root) = exe_dir.parent()
+        && marker(&root.join(".portable"))
+    {
+        return Some(root.join("data"));
     }
     None
 }
