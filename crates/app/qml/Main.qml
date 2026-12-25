@@ -6,10 +6,11 @@ import Hyperbox.Ui
 Window {
     id: window
 
-    // Where the app draws the window buttons (Windows), the flags name them: Qt's Alt+Space system
-    // menu greys Minimize and Maximize for a window whose flags do not.
+    // Where the app draws the window buttons, the flags name them: Qt's Alt+Space system menu
+    // (Windows) greys Minimize and Maximize for a window whose flags do not. Where it draws the
+    // frame too (Linux), the desktop gives the window none.
     flags: !chrome.active ? Qt.Window
-        : Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint
+        : Qt.Window | (edge.active ? Qt.FramelessWindowHint : Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint)
             | (chrome.appButtons ? Qt.WindowTitleHint | Qt.WindowSystemMenuHint | Qt.WindowMinimizeButtonHint
                 | Qt.WindowMaximizeButtonHint | Qt.WindowCloseButtonHint : 0)
     width: 1280
@@ -19,6 +20,10 @@ Window {
     visible: false
     // The scope on screen (sidebar.md): "Inbox · Work · Hyperbox".
     title: displayingCalendar && !settingsOpen ? (calendar.item?.windowTitle ?? qsTr("Unified Calendar · Hyperbox")) : shell.item && !settingsOpen ? shell.item.windowTitle : qsTr("Hyperbox")
+
+    // The window's round corners while the app draws its frame; 0 while it fills the screen or a
+    // side of it, and where a window cannot be see-through (`cpp/window_chrome_linux.cpp` sets it).
+    property real cornerRadius: 0
 
     minimumWidth: shell.item ? shell.item.windowMinimumWidth : 640
 
@@ -144,6 +149,7 @@ Window {
         property string themeLight: ""
         // classic | islands | inverted
         property string layout: "classic"
+        property string readingPane: "right"
         // compact | comfortable
         property string density: "compact"
         // How lists with more than one account show each thread's account: bar | dot | icon.
@@ -158,8 +164,8 @@ Window {
         property bool matchHtmlMail: true
         // system (the desktop's setting) | full | reduced
         property string motion: "system"
-        // macOS: the app draws under the title bar, and the window buttons sit in the rail;
-        // false keeps the system's title bar (WindowChrome).
+        // The app draws in the title bar's place, and the window buttons sit in the rail (macOS)
+        // or at the top right; false keeps the system's title bar (WindowChrome).
         property bool hideTitleBar: true
         // false: a mouse wheel notch moves at once, with no easing (WheelScroller).
         property bool smoothScrolling: true
@@ -171,7 +177,14 @@ Window {
         onThemeChanged: window.applyTheme()
         onThemeLightChanged: window.applyTheme()
     }
-    ThemeState { id: appTheme; appearance: appearanceSettings }
+    Settings {
+        id: lastShownTheme
+        location: AppInfo.settingsFile
+        category: "lastShownTheme"
+        property bool dark: true
+        property string palettes: "{}"
+    }
+    ThemeState { id: appTheme; appearance: appearanceSettings; lastShown: lastShownTheme }
     Binding { target: Format; property: "relativeTimestamps"; value: appearanceSettings.relativeTimestamps }
     Binding { target: Theme; property: "layout"; value: appearanceSettings.layout }
     Binding { target: Theme; property: "smoothScrolling"; value: appearanceSettings.smoothScrolling }
@@ -642,6 +655,38 @@ Window {
         }
         onChanged: category => settingsView.item?.pages.reloadSettings(category)
     }
+    Settings {
+        id: viewPrefs
+        location: AppInfo.settingsFile
+        category: "viewOptions"
+    }
+    // Settings of a Hyperbox file (docs/adr/0030): more of them than an agent may change. The import
+    // can end with its page gone, so what it brought is written here.
+    MovedSettings {
+        id: movedSettings
+        stores: ({ appearance: appearanceSettings, compose: composeSettings, privacy: privacySettings,
+                   notifications: notificationPrefs, booking: bookingPrefs, advanced: advancedSettings,
+                   keyboard: keyboardSettings, updates: updatePrefs, viewOptions: viewPrefs })
+        onWritten: (category, name, value) => {
+            const key = category + "/" + name
+            if (key === "booking/notify") Booking.setNotify(value)
+            else if (key === "compose/undoSend") Composer.setUndoWindow(value)
+            else if (key === "privacy/imagesFrom") shell.item?.showImagesFrom(value)
+            else if (key === "viewOptions/views") shell.item?.showViews(value)
+            else if (category === "compose") shell.item?.compose.showSetting(name, value)
+        }
+        onChanged: category => {
+            if (category === "keyboard") KeymapEngine.load(Platform.nativeMenuBar, keyboardSettings.preset, keyboardSettings.keymap)
+            settingsView.item?.pages.reloadSettings(category)
+        }
+    }
+    readonly property string importState: mailOpen ? HyperboxFile.importState : "{}"
+    onImportStateChanged: {
+        const answer = JSON.parse(importState)
+        if (answer.state !== "done") return
+        movedSettings.bring(answer.settings)
+        for (const word of answer.words) Spelling.addWord(word)
+    }
     function openAgentTarget(kind, account, target) {
         if (!shell.item) return
         bringToFront()
@@ -945,6 +990,8 @@ Window {
                 onBookingSetupFromReply: reply => window.openBookingAt("setup", "", reply)
                 onMailRequested: reason => window.requestWorkspace(false, reason)
                 readingVisible: !window.calendarOpen && window.lookingAtMail && !window.settingsOpen && !window.adding
+                readingPane: appearanceSettings.readingPane
+                onReadingPaneRequested: v => appearanceSettings.readingPane = v
                 density: appearanceSettings.density
                 previews: appearanceSettings.previews
                 accountStyle: appearanceSettings.accountStyle
@@ -1094,9 +1141,11 @@ Window {
                 onBookingCompose: text => window.onMail(() => shell.item?.compose.newMessageWithText(text))
                 onBookingShareTimes: window.onMail(() => shell.item?.compose.shareBookingTimes("settings"))
                 themeState: appTheme
+                moved: movedSettings
                 onThemeEditRequested: (entry, copy) => window.editTheme(entry, copy)
                 onSignatureWindowRequested: (account, tone, address, name) => window.editSignature(account, tone, address, name)
                 onThemeImportRequested: source => themeImport.start(source)
+                onReadingPaneChosen: v => shell.item ? shell.item.chooseLayout(v) : appearanceSettings.readingPane = v
             }
         }
 
@@ -1162,6 +1211,7 @@ Window {
             onItemChanged: window.holdSetup()
             sourceComponent: AddAccount {
                 firstRun: window.setupNeeded
+                everySetting: () => movedSettings.all()
                 // Google answered while the browser had the focus.
                 raiseWindow: () => window.bringToFront()
                 onKeepOpenChanged: window.holdSetup()
@@ -1186,8 +1236,8 @@ Window {
         active: Platform.contentUnderTitleBar && appearanceSettings.hideTitleBar
     }
 
-    // Windows: the window buttons, drawn by the app at the window's top-right corner over the
-    // header there, which keeps their room (WindowFrame).
+    // Windows and Linux: the window buttons, drawn by the app at the window's top-right corner
+    // over the header there, which keeps their room (WindowFrame).
     WindowButtons {
         id: windowButtons
         z: 1000
@@ -1201,14 +1251,23 @@ Window {
             : window.displayingCalendar ? calendar.item : shell.item
         inset: page?.islands ? 6 : 0
         cornerRadius: inset > 0 ? Theme.radiusMd : 0
-        // In line with the actions of the header below: the calendar toolbar (56 px), a compact
-        // list's title row, else the reader toolbar's and the pages' 48 px row.
+        // In line with the actions of the header below: the calendar toolbar (56 px), a list
+        // page's title row, else the reader toolbar's and the pages' 48 px row.
         center: window.settingsOpen || window.setupShown ? inset + rowHeight / 2
             : window.displayingCalendar ? inset + 28
             : (shell.item?.cornerActionsCenter ?? -1) >= 0 ? shell.item.cornerActionsCenter
             : inset + rowHeight / 2
     }
-    Binding { target: WindowFrame; property: "buttonsRoom"; value: windowButtons.visible ? windowButtons.buttonWidth * 3 : 0 }
+    // Linux: the frame the desktop gives no more, over everything in the window (popups are in the
+    // window's overlay, a million up).
+    WindowEdge {
+        id: edge
+        z: 2000000
+        window: window
+        active: chrome.active && Platform.appWindowFrame
+        radius: window.cornerRadius
+    }
+    Binding { target: WindowFrame; property: "buttonsRoom"; value: windowButtons.visible ? windowButtons.room : 0 }
 
     // The one entry for every explicit quit: Ctrl Q, the app menu's Quit (macOS), the tray's
     // or the menu bar item's Quit, the Dock menu's Quit and a quit from the system (Tray's
@@ -1243,7 +1302,7 @@ Window {
     // The menu bar is the app's: Edit and Window act on the window in front, which can be a compose
     // window or a thread's own window.
     function frontWindow() {
-        return shell.item?.compose.windows.concat(shell.item.readerWindows).find(w => w.active) ?? window
+        return shell.item?.compose.windows.concat(shell.item.readerWindows, shell.item.originalWindows).find(w => w.active) ?? window
     }
     function toggleSettings() {
         if (window.settingsOpen) window.closeSettings()
@@ -1398,7 +1457,8 @@ Window {
     function followDesktop() {
         applyTheme()
         console.info("hyperbox: System theme from " + (DesktopTheme.sources.replace(/\n/g, ", ") || "no desktop settings"))
-        openAtStart()
+        // After the theme, which applies later in this turn: the first frame has it.
+        Qt.callLater(openAtStart)
     }
 
     // Later in this turn: a change handler of a setting runs before ThemeState's bindings read the
@@ -1407,7 +1467,9 @@ Window {
         Qt.callLater(applyThemeNow)
     }
     function applyThemeNow() {
-        if (!appTheme.draft) stage.change(() => appTheme.applyNow())
+        if (appTheme.draft) return
+        if (appTheme.onShow()) appTheme.applyNow()
+        else stage.change(() => appTheme.applyNow())
     }
     // Stock and own themes are in the list, read on a worker: apply again once it is there.
     Connections {
@@ -1418,14 +1480,13 @@ Window {
         }
     }
 
-    // A fixed mode with a theme that needs nothing from the desktop: the first frame has it.
     Component.onCompleted: {
         if (Platform.nativeMenuBar) menuBar = macMenuBar.createObject(window)
         showWhereChosen()
         if (updateFlow.startToast === "") updateFlow.firstRun()
         appTheme.migrate()
-        if (appearanceSettings.mode !== "system" && appearanceSettings.theme !== "desktop"
-                && appearanceSettings.themeLight !== "desktop") applyTheme()
+        // The colors of the last run, before the window shows.
+        applyTheme()
         if (mailOpen) startMail()
     }
     onMailOpenChanged: if (mailOpen) startMail()

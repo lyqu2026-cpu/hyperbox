@@ -14,6 +14,15 @@ Choose **Does not repeat** in the new-event card to set a repeat schedule. For a
 
 For a development build, enable the **Google Calendar API** in the Google Cloud project that owns your desktop OAuth client (see [Sign-in clients](../CONTRIBUTING.md#sign-in-clients-for-source-builds)). The app uses the same desktop client as Gmail sign-in. If the OAuth app is in Testing, use an account listed under its test users. [Google Calendar API setup](https://developers.google.com/workspace/calendar/api/quickstart/python#enable_the_api)
 
+## View original
+
+See a message exactly as it was sent: open its **More actions** menu and choose **View original**, or press <kbd>Ctrl</kbd>+<kbd>U</kbd>. Hyperbox downloads the original from your server and shows it in a window with four tabs:
+
+- **Source**: the headers and the body with colors. <kbd>Ctrl</kbd>+<kbd>F</kbd> finds text, **Copy source** copies all of it, and **Save as .eml** saves it as a file that other mail apps open.
+- **Parts**: each part of the message with its type, size and encoding. Preview a part, or save it.
+- **Authentication**: what your server found when it checked the sender (SPF, DKIM and DMARC), in plain words. Hyperbox shows only results that your own server wrote.
+- **Delivery path**: each server that moved the message, and how long each step took. A sender can write false steps, so Hyperbox marks the steps that your own server wrote.
+
 ## AI agents
 
 Hyperbox has a built-in MCP server, so an AI agent on your computer (Claude Code, Codex, Cursor or another MCP client) can use your mail and calendar.
@@ -26,6 +35,22 @@ Hyperbox has a built-in MCP server, so an AI agent on your computer (Claude Code
 The agent can then search and read mail, read the text of text and PDF attachments, save attachments to `Downloads/Hyperbox`, organize threads, write drafts, and see and add events, as its access allows. For example: "Find this month's invoices and save the PDFs in a folder named Invoices." A saved file never replaces a file, and Hyperbox does not save files that run code (programs, scripts, installers).
 
 Each agent's page shows its recent activity for 30 days, with **Undo**. **Make a new key** stops the old command, and **Remove agent** ends its access at once. Sending mail and answering or sending invitations are refused in this version: do them in Hyperbox. See [ADR 0023](adr/0023-mcp-server-and-agent-access.md).
+
+## Move Hyperbox to another computer
+
+Hyperbox puts what you choose into one file, and another Hyperbox takes it in.
+
+1. On the old computer, open **Settings → Import and export**. Choose the parts: accounts, settings, and passwords and sign-ins.
+2. A file with passwords and sign-ins always has a password. Write it down: Hyperbox cannot recover it.
+3. Choose **Export…** and copy the file to the other computer.
+4. On the other computer, choose **Import a Hyperbox file** on the first page, or **Settings → Import and export → Choose file…**.
+
+You can import into a Hyperbox that is in use. It adds only what is missing: an account that is there keeps everything it has, and nothing is deleted. The same file twice changes nothing the second time.
+
+- Your mail and events are not in the file: they sync again from your accounts.
+- Google and Microsoft can ask you to sign in again on a new computer.
+
+The file is an SQLite database, so other programs can read one with no password. See [ADR 0030](adr/0030-hyperbox-file.md).
 
 ## Sender photos
 

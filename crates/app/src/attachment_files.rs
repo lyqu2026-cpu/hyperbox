@@ -940,7 +940,7 @@ fn reason(e: &Error) -> (&'static str, f64) {
 }
 
 /// A sentence for people about a failed fetch or save (attachments.md, the save error toast).
-fn error_text(e: &Error, name: &str) -> String {
+pub(crate) fn error_text(e: &Error, name: &str) -> String {
     match e {
         Error::Offline(_) => "You are offline. Try again when you are connected.".into(),
         Error::Auth(_) => "Sign in again to get this file.".into(),
@@ -1051,6 +1051,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn opened_files_are_private_and_not_executable() {
         use std::os::unix::fs::PermissionsExt;
@@ -1074,6 +1075,7 @@ mod tests {
         std::fs::remove_dir_all(&tmp).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn opened_files_are_cleared_but_never_through_a_link() {
         use std::os::unix::fs::PermissionsExt;
